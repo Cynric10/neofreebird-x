@@ -32,8 +32,16 @@ jobs:
   rebrand:
     name: Rebrand IPA
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
+      # IPA-Link aus dem Event lesen und im öffentlichen Log ausblenden
+      - name: Mask IPA link in logs
+        run: |
+          url="$(jq -r '.inputs.ipa_url // empty' "$GITHUB_EVENT_PATH")"
+          if [ -n "$url" ]; then echo "::add-mask::$url"; fi
+
       - name: Checkout Main
         uses: actions/checkout@v6
         with:
@@ -46,7 +54,10 @@ jobs:
           IPA_EXT=ipa
           case "${IPA_URL%%\?*}" in *.tipa) IPA_EXT=tipa ;; esac
           echo "ext=${IPA_EXT}" >> "$GITHUB_OUTPUT"
-          wget "$IPA_URL" --no-verbose -O "main/packages/X-rebranded.${IPA_EXT}"
+          if ! curl -fsSL --retry 3 -o "main/packages/X-rebranded.${IPA_EXT}" "$IPA_URL" 2>/dev/null; then
+            echo "::error::Download der IPA fehlgeschlagen (Link abgelaufen oder kein Direktlink?)"
+            exit 1
+          fi
         env:
           IPA_URL: ${{ inputs.ipa_url }}
 
@@ -65,10 +76,12 @@ jobs:
           ./rebrand.sh${{ inputs.twitter_branding && ' --twitter-branding' || '' }} $IMAGE_FLAG \
             "packages/X-rebranded.${{ steps.ipa.outputs.ext }}"
 
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v7
+      # Privater Draft-Release statt öffentlichem Actions-Artifact
+      - name: Create private draft release
+        uses: softprops/action-gh-release@v3
         with:
-          name: X-rebranded
-          path: ${{ github.workspace }}/main/packages/X-rebranded.${{ steps.ipa.outputs.ext }}
-          archive: false
-          if-no-files-found: error
+          tag_name: rebrand-${{ github.run_number }}
+          name: X rebranded (#${{ github.run_number }})
+          body: "Privater Draft. Nicht veröffentlichen, sonst ist die IPA öffentlich."
+          files: main/packages/X-rebranded.${{ steps.ipa.outputs.ext }}
+          draft: true

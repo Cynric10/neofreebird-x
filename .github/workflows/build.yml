@@ -42,16 +42,6 @@ on:
         default: ""
         required: false
         type: string
-      upload_artifact:
-        description: "Upload IPA as artifact (Public)"
-        default: false
-        required: false
-        type: boolean
-      create_release:
-        description: "Create a draft release (Private)"
-        default: true
-        required: false
-        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -195,17 +185,9 @@ jobs:
         run: |
           echo "package=$(ls -t main/packages | head -n1)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Artifact
-        if: ${{ inputs.upload_artifact }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ steps.tweak_info.outputs.name }}_${{ steps.tweak_info.outputs.version }}
-          path: ${{ github.workspace }}/main/packages/${{ steps.package_name.outputs.package }}
-          archive: false
-          if-no-files-found: error
-
-      - name: Create Draft Release
-        if: ${{ inputs.create_release }}
+      # Kein Actions-Artifact: in öffentlichen Repos kann jeder eingeloggte GitHub-User Artifacts laden.
+      # Die IPA landet ausschließlich als Draft-Release (nur mit Schreibrechten sichtbar).
+      - name: Create private draft release
         id: create_release
         uses: softprops/action-gh-release@v3
         env:
@@ -213,5 +195,6 @@ jobs:
         with:
           tag_name: v${{ steps.tweak_info.outputs.version }}
           name: v${{ steps.tweak_info.outputs.version }} - ${{ steps.tweak_info.outputs.name }}
+          body: "Privater Draft. Nicht veröffentlichen, sonst ist die IPA öffentlich."
           files: main/packages/${{ steps.package_name.outputs.package }}
           draft: true

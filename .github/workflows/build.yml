@@ -120,6 +120,34 @@ jobs:
             | tar -xJf - -C theos/toolchain/
           test -x theos/toolchain/linux/iphone/bin/clang
 
+      # Die Linux-Toolchain bringt nur clang 11 mit. Damit erkennen die Header des
+      # iOS-26-SDKs das Ziel nicht als iOS (TargetConditionals.h) und finden
+      # SubFrameworks (UIUtilities) nicht. Darum clang/clang++ der Toolchain durch
+      # Wrapper auf das clang 18 des Runners ersetzen; Linker (ld64), ar, ldid usw.
+      # bleiben aus der Toolchain.
+      - name: Use system clang 18 in iOS toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          command -v clang-18 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 >/dev/null; }
+          TC="$GITHUB_WORKSPACE/theos/toolchain/linux/iphone/bin"
+          for pair in "clang:clang-18" "clang++:clang++-18"; do
+            name="${pair%%:*}"; real="$(command -v "${pair##*:}")"
+            rm -f "$TC/$name"
+            cat > "$TC/$name" <<WRAP
+          #!/usr/bin/env bash
+          TC="\$(dirname "\$(readlink -f "\$0")")"
+          sdk=""; prev=""
+          for a in "\$@"; do [ "\$prev" = "-isysroot" ] && sdk="\$a"; prev="\$a"; done
+          extra=()
+          [ -n "\$sdk" ] && [ -d "\$sdk/System/Library/SubFrameworks" ] && extra+=(-iframework "\$sdk/System/Library/SubFrameworks")
+          exec "$real" -B"\$TC" -fuse-ld="\$TC/ld" "\${extra[@]}" "\$@"
+          WRAP
+            chmod +x "$TC/$name"
+          done
+          cat "$TC/clang"
+          "$TC/clang" --version | head -1
+
       - name: Install cyan
         if: inputs.deploy_format == 'sideloaded' || inputs.deploy_format == 'trollstore'
         run: |
@@ -235,7 +263,7 @@ jobs:
           else
             SDKV="${{ inputs.sdk_version }}"
           fi
-          echo "key=ffmpeg-stack-${RUNNER_OS}-sdk${SDKV}-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+          echo "key=ffmpeg-stack-${RUNNER_OS}-clang18-sdk${SDKV}-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: ffmpeg Stack Caching
         uses: actions/cache@v6

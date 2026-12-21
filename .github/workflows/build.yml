@@ -120,34 +120,6 @@ jobs:
             | tar -xJf - -C theos/toolchain/
           test -x theos/toolchain/linux/iphone/bin/clang
 
-      # Die Linux-Toolchain bringt nur clang 11 mit. Damit erkennen die Header des
-      # iOS-26-SDKs das Ziel nicht als iOS (TargetConditionals.h) und finden
-      # SubFrameworks (UIUtilities) nicht. Darum clang/clang++ der Toolchain durch
-      # Wrapper auf das clang 18 des Runners ersetzen; Linker (ld64), ar, ldid usw.
-      # bleiben aus der Toolchain.
-      - name: Use system clang 18 in iOS toolchain (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          command -v clang-18 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 >/dev/null; }
-          TC="$GITHUB_WORKSPACE/theos/toolchain/linux/iphone/bin"
-          for pair in "clang:clang-18" "clang++:clang++-18"; do
-            name="${pair%%:*}"; real="$(command -v "${pair##*:}")"
-            rm -f "$TC/$name"
-            cat > "$TC/$name" <<WRAP
-          #!/usr/bin/env bash
-          TC="\$(dirname "\$(readlink -f "\$0")")"
-          sdk=""; prev=""
-          for a in "\$@"; do [ "\$prev" = "-isysroot" ] && sdk="\$a"; prev="\$a"; done
-          extra=()
-          [ -n "\$sdk" ] && [ -d "\$sdk/System/Library/SubFrameworks" ] && extra+=(-iframework "\$sdk/System/Library/SubFrameworks")
-          exec "$real" -B"\$TC" -fuse-ld="\$TC/ld" "\${extra[@]}" "\$@"
-          WRAP
-            chmod +x "$TC/$name"
-          done
-          cat "$TC/clang"
-          "$TC/clang" --version | head -1
-
       - name: Install cyan
         if: inputs.deploy_format == 'sideloaded' || inputs.deploy_format == 'trollstore'
         run: |
@@ -188,6 +160,36 @@ jobs:
           done
         env:
           THEOS: ${{ github.workspace }}/theos
+
+      # Die Linux-Toolchain bringt nur clang 11 mit, zu alt für das iOS-26-SDK.
+      # clang 20 von apt.llvm.org + Wrapper/Kompatibilitäts-Teile, Details im Skript.
+      - name: Set up clang 20 for iOS (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if ! command -v clang-20 >/dev/null; then
+            curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+            sudo bash "$RUNNER_TEMP/llvm.sh" 20 >/dev/null
+          fi
+          bash main/.github/linux/setup-ios-clang.sh "$THEOS/toolchain/linux/iphone/bin" \
+            "$(command -v clang-20)" "$(command -v clang++-20)" "$THEOS/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk"
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+      # Upstream-clang kennt keine konstanten NSArray-Literale auf Dateiebene
+      # (Apple-clang schon). Nur für den Linux-Build: Initialisierung in einen
+      # Konstruktor verschieben. Verhalten bleibt gleich.
+      - name: Linux source compatibility
+        if: runner.os == 'Linux'
+        run: |
+          f=main/src/Core/BHTSettingsTransfer.m
+          if grep -q 'static NSArray\* skippedKeys = @\[' "$f"; then
+            perl -0pi -e 's/static NSArray\* skippedKeys = (\@\[[^\]]*\]);/static NSArray* skippedKeys;\n__attribute__((constructor)) static void nfb_linux_initSkippedKeys(void) { skippedKeys = $1; }/' "$f"
+            grep -q nfb_linux_initSkippedKeys "$f"
+            echo "BHTSettingsTransfer.m angepasst"
+          else
+            echo "::notice::BHTSettingsTransfer.m: Muster nicht gefunden, nichts angepasst"
+          fi
 
       - name: Get Tweak Info
         id: tweak_info
@@ -263,7 +265,7 @@ jobs:
           else
             SDKV="${{ inputs.sdk_version }}"
           fi
-          echo "key=ffmpeg-stack-${RUNNER_OS}-clang18-sdk${SDKV}-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+          echo "key=ffmpeg-stack-${RUNNER_OS}-clang20-sdk${SDKV}-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: ffmpeg Stack Caching
         uses: actions/cache@v6
@@ -314,10 +316,6 @@ jobs:
           export PATH="$SHIM:$PATH"
           # Mach-O-Archive brauchen ar/ranlib aus der iOS-Toolchain (GNU ar erzeugt kein Inhaltsverzeichnis für ld64)
           export AR="$TC/ar" RANLIB="$TC/ranlib"
-          # cctools-ar ruft intern "<triple>-ranlib" im eigenen Verzeichnis auf, das fehlt in der Toolchain
-          for t in aarch64-apple-darwin14 arm64-apple-darwin14; do
-            ln -sf ranlib "$TC/$t-ranlib"
-          done
           git -C main submodule update --init deps/ffmpeg-kit-next/upstream
           main/deps/ffmpeg-kit-next/build-ffmpeg.sh
         env:

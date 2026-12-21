@@ -91,8 +91,8 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                       @"default": @YES},
                     @{@"key": @"hide_timeline_prompts",
                       @"default": @YES},
-                    @{@"key": @"confirm_timeline_refresh",
-                      @"default": @NO},
+                    @{@"key": @"default_following",
+                      @"default": @YES},
                     @{@"key": @"hide_videos_for_you",
                       @"default": @NO},
                     @{@"key": @"hide_spaces",
@@ -123,7 +123,23 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                     @{@"key": @"hide_article_history",
                       @"default": @NO},
                     @{@"key": @"restore_refresh_sounds",
-                      @"default": @YES}
+                      @"default": @YES},
+                    @{
+                        @"type": @"compactButton",
+                        @"titleKey": @"CUSTOM_REFRESH_PULL_SOUND_TITLE",
+                        @"parentKey": @"restore_refresh_sounds",
+                        @"action": @"importRefreshPullSound:",
+                        @"prefKeyForSubtitle": @"custom_refresh_pull_sound_name",
+                        @"subtitleDefaultKey": @"CUSTOM_SEND_SOUND_DEFAULT"
+                    },
+                    @{
+                        @"type": @"compactButton",
+                        @"titleKey": @"CUSTOM_REFRESH_POP_SOUND_TITLE",
+                        @"parentKey": @"restore_refresh_sounds",
+                        @"action": @"importRefreshPopSound:",
+                        @"prefKeyForSubtitle": @"custom_refresh_pop_sound_name",
+                        @"subtitleDefaultKey": @"CUSTOM_SEND_SOUND_DEFAULT"
+                    },
                 ]
             },
             @"grok": @{
@@ -229,6 +245,12 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                         @"key": @"copy_profile_info",
                         @"default": @NO,
                         @"type": @"toggle"
+                    },
+                    @{
+                        @"key": @"profile_date_style",
+                        @"default": @0,
+                        @"type": @"toggle",
+                        @"parentKey": @"copy_profile_info"
                     },
                     @{
                         @"key": @"fast_block",
@@ -468,6 +490,10 @@ static NSDictionary<NSString*, NSDictionary*>* BHTSettingsPages(void) {
                 @"titleKey": @"MODERN_SETTINGS_EXPERIMENTAL_TITLE",
                 @"subtitleKey": @"MODERN_SETTINGS_EXPERIMENTAL_SUBTITLE",
                 @"settings": @[
+                    @{@"key": @"wide_timeline_margins",
+                      @"default": @NO,
+                      @"type": @"toggle",
+                      @"requiresRestart": @YES},
                     @{@"key": @"reply_in_webview",
                       @"default": @NO,
                       @"type": @"toggle"},

@@ -397,6 +397,62 @@ static __thread NSUInteger NFBLiquidGlassInstallationDepth;
 
 %end
 
+%hook URTTimelineStatusItemViewModel
+
+- (BOOL)hasImageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? NO
+               : %orig;
+}
+
+- (id)imageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? nil
+               : %orig;
+}
+
+- (id)innerImageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? nil
+               : %orig;
+}
+
+- (BOOL)isPossiblySensitiveViewModelForAccount:(id)account {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? NO
+               : %orig;
+}
+
+%end
+
+%hook T1TwitterCoreStatusViewModelAdapter
+
+- (BOOL)hasImageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? NO
+               : %orig;
+}
+
+- (id)imageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? nil
+               : %orig;
+}
+
+- (id)innerImageInterstitial {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? nil
+               : %orig;
+}
+
+- (BOOL)isPossiblySensitiveViewModelForAccount:(id)account {
+    return [BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]
+               ? NO
+               : %orig;
+}
+
+%end
+
 %hook HFHealthSafetyFeature
 
 + (BOOL)isTweetMedialInterstitialEnabled:(id)featureSwitches {
@@ -426,6 +482,22 @@ static __thread NSUInteger NFBLiquidGlassInstallationDepth;
     BHTUpdateSensitiveMediaRevealButton(self);
     if (!hidden) {
         BHTScheduleSensitiveMediaReveal(self);
+    }
+}
+
+%end
+
+%hook XDSSensitiveMediaOverlay
+
+// Swift callers can bypass the ObjC property accessors, but still use UIView visibility.
+- (void)setHidden:(BOOL)hidden {
+    %orig([BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"] ? YES : hidden);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    if ([BHTSettings boolForKey:@"disable_sensitive_tweet_warnings"]) {
+        [(UIView*)self setHidden:YES];
     }
 }
 

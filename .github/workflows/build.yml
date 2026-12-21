@@ -173,6 +173,8 @@ jobs:
           fi
           bash main/.github/linux/setup-ios-clang.sh "$THEOS/toolchain/linux/iphone/bin" \
             "$(command -v clang-20)" "$(command -v clang++-20)" "$THEOS/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk"
+          # CallessKit ruft install_name_tool direkt auf (nach dem Linken)
+          ln -sf "$THEOS/toolchain/linux/iphone/bin/install_name_tool" "$HOME/.local/bin/install_name_tool"
         env:
           THEOS: ${{ github.workspace }}/theos
 

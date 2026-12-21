@@ -69,7 +69,7 @@ int32_t __isOSVersionAtLeast(int32_t Major, int32_t Minor, int32_t Subminor) {
 }
 C
 mkdir -p "$TC/../lib"
-"$TC/clang" -target arm64-apple-ios15.0 -isysroot "$SDK" -O2 -c "$WORK/os_version_check.c" -o "$WORK/os_version_check.o"
+"$TC/clang" -target arm64-apple-ios14.0 -isysroot "$SDK" -O2 -c "$WORK/os_version_check.c" -o "$WORK/os_version_check.o"
 rm -f "$TC/../lib/libios_rt_compat.a"
 "$TC/ar" rcs "$TC/../lib/libios_rt_compat.a" "$WORK/os_version_check.o"
 rm -rf "$WORK"

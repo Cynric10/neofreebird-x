@@ -286,6 +286,10 @@ jobs:
           export PATH="$SHIM:$PATH"
           # Mach-O-Archive brauchen ar/ranlib aus der iOS-Toolchain (GNU ar erzeugt kein Inhaltsverzeichnis für ld64)
           export AR="$TC/ar" RANLIB="$TC/ranlib"
+          # cctools-ar ruft intern "<triple>-ranlib" im eigenen Verzeichnis auf, das fehlt in der Toolchain
+          for t in aarch64-apple-darwin14 arm64-apple-darwin14; do
+            ln -sf ranlib "$TC/$t-ranlib"
+          done
           git -C main submodule update --init deps/ffmpeg-kit-next/upstream
           main/deps/ffmpeg-kit-next/build-ffmpeg.sh
         env:

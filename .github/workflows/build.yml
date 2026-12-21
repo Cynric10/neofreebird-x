@@ -38,11 +38,12 @@ on:
         required: false
         type: string
       runner:
-        description: "macOS-Runner (bei Wartezeiten auf arm64 die Intel-Variante wählen)"
-        default: macos-15
+        description: "Runner (Linux = keine Wartezeit; macOS als Fallback)"
+        default: ubuntu-latest
         required: false
         type: choice
         options:
+          - ubuntu-latest
           - macos-15
           - macos-15-intel
           - macos-26
@@ -59,7 +60,7 @@ concurrency:
 jobs:
   build:
     name: Build Tweak
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     permissions:
       contents: write
 
@@ -78,11 +79,20 @@ jobs:
           submodules: recursive
 
       - name: Install Dependencies
-        run: brew install make dpkg ldid
-
-      - name: Add GNU Make to PATH
         run: |
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            brew install make dpkg ldid
+            echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq build-essential fakeroot rsync curl perl zip unzip git libtinfo6 libplist-utils >/dev/null
+            # ldid für cyan (Theos selbst nutzt das ldid aus der iOS-Toolchain)
+            curl -fsSL -o "$HOME/.local/bin/ldid" \
+              https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
+            chmod +x "$HOME/.local/bin/ldid"
+          fi
 
       - name: Download Theos
         uses: actions/checkout@v6
@@ -92,9 +102,34 @@ jobs:
           path: theos
           submodules: recursive
 
+      # Linux: iOS-Cross-Toolchain (clang, ld64, ldid, install_name_tool, ar ...) für Theos.
+      # Gleiche Version wie im YTKACE-Workflow.
+      - name: Cache iOS toolchain (Linux)
+        if: runner.os == 'Linux'
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: theos/toolchain/linux
+          key: ios-toolchain-linux-test-210562a
+
+      - name: Install iOS toolchain (Linux)
+        if: runner.os == 'Linux' && steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p theos/toolchain
+          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-$(uname -m).tar.xz \
+            | tar -xJf - -C theos/toolchain/
+          test -x theos/toolchain/linux/iphone/bin/clang
+
       - name: Install cyan
         if: inputs.deploy_format == 'sideloaded' || inputs.deploy_format == 'trollstore'
-        run: pip install https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            pip install https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          else
+            # Ubuntu 24.04 erlaubt kein systemweites pip install -> pipx
+            pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          fi
+          command -v cyan
 
       - name: Cache iOS 26.5 SDK
         id: sdk-26
@@ -125,6 +160,38 @@ jobs:
           done
         env:
           THEOS: ${{ github.workspace }}/theos
+
+      # Die Linux-Toolchain bringt nur clang 11 mit, zu alt für das iOS-26-SDK.
+      # clang 20 von apt.llvm.org + Wrapper/Kompatibilitäts-Teile, Details im Skript.
+      - name: Set up clang 20 for iOS (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if ! command -v clang-20 >/dev/null; then
+            curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+            sudo bash "$RUNNER_TEMP/llvm.sh" 20 >/dev/null
+          fi
+          bash main/.github/linux/setup-ios-clang.sh "$THEOS/toolchain/linux/iphone/bin" \
+            "$(command -v clang-20)" "$(command -v clang++-20)" "$THEOS/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk"
+          # CallessKit ruft install_name_tool direkt auf (nach dem Linken)
+          ln -sf "$THEOS/toolchain/linux/iphone/bin/install_name_tool" "$HOME/.local/bin/install_name_tool"
+        env:
+          THEOS: ${{ github.workspace }}/theos
+
+      # Upstream-clang kennt keine konstanten NSArray-Literale auf Dateiebene
+      # (Apple-clang schon). Nur für den Linux-Build: Initialisierung in einen
+      # Konstruktor verschieben. Verhalten bleibt gleich.
+      - name: Linux source compatibility
+        if: runner.os == 'Linux'
+        run: |
+          f=main/src/Core/BHTSettingsTransfer.m
+          if grep -q 'static NSArray\* skippedKeys = @\[' "$f"; then
+            perl -0pi -e 's/static NSArray\* skippedKeys = (\@\[[^\]]*\]);/static NSArray* skippedKeys;\n__attribute__((constructor)) static void nfb_linux_initSkippedKeys(void) { skippedKeys = $1; }/' "$f"
+            grep -q nfb_linux_initSkippedKeys "$f"
+            echo "BHTSettingsTransfer.m angepasst"
+          else
+            echo "::notice::BHTSettingsTransfer.m: Muster nicht gefunden, nichts angepasst"
+          fi
 
       - name: Get Tweak Info
         id: tweak_info
@@ -195,7 +262,12 @@ jobs:
       - name: Compute ffmpeg Cache Key
         id: ffmpeg-key
         run: |
-          echo "key=ffmpeg-stack-sdk$(xcrun --sdk iphoneos --show-sdk-version)-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            SDKV="$(xcrun --sdk iphoneos --show-sdk-version)"
+          else
+            SDKV="${{ inputs.sdk_version }}"
+          fi
+          echo "key=ffmpeg-stack-${RUNNER_OS}-clang20-sdk${SDKV}-$(git -C main rev-parse --short HEAD:deps/ffmpeg-kit-next/upstream)-${{ hashFiles('main/deps/ffmpeg-kit-next/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: ffmpeg Stack Caching
         uses: actions/cache@v6
@@ -205,14 +277,66 @@ jobs:
             main/deps/ffmpeg-kit-next/build
           key: ${{ steps.ffmpeg-key.outputs.key }}
 
+      # Linux: build-ffmpeg.sh hat einen Linux-Zweig, nur OpenSSL ruft
+      # "Configure ios64-xcrun" auf und braucht dafür xcrun. Ein kleiner xcrun-Ersatz
+      # (nur in diesem Schritt im PATH) leitet auf die Theos-Toolchain um, damit der
+      # Fork-Code upstream-gleich bleibt. Bei Cache-Treffer wird nichts gebaut.
+      - name: Build ffmpeg stack (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if [ -f main/deps/ffmpeg-kit-next/build/lib/libffmpegkit.a ]; then
+            echo "ffmpeg aus dem Cache"; exit 0
+          fi
+          TC="$THEOS/toolchain/linux/iphone/bin"
+          export SDK="$THEOS/sdks/iPhoneOS${{ inputs.sdk_version }}.sdk"
+          test -d "$SDK"
+          SHIM="$RUNNER_TEMP/xcrun-shim"
+          mkdir -p "$SHIM"
+          cat > "$SHIM/xcrun" <<'XCRUN'
+          #!/usr/bin/env bash
+          # Minimaler xcrun-Ersatz für Linux (Theos-Toolchain)
+          TC="$THEOS/toolchain/linux/iphone/bin"
+          tool=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -sdk|--sdk) shift 2 ;;
+              --show-sdk-path) echo "$SDK"; exit 0 ;;
+              --show-sdk-version) basename "$SDK" | sed -E 's/iPhoneOS(.*)\.sdk/\1/'; exit 0 ;;
+              -f|--find) echo "$TC/$2"; exit 0 ;;
+              -*) shift ;;
+              *) tool="$1"; shift; break ;;
+            esac
+          done
+          case "$tool" in
+            cc|clang|gcc) exec "$TC/clang" -target arm64-apple-ios15.0 -isysroot "$SDK" "$@" ;;
+            c++|clang++|g++) exec "$TC/clang++" -target arm64-apple-ios15.0 -isysroot "$SDK" "$@" ;;
+            *) exec "$TC/$tool" "$@" ;;
+          esac
+          XCRUN
+          chmod +x "$SHIM/xcrun"
+          export PATH="$SHIM:$PATH"
+          # Mach-O-Archive brauchen ar/ranlib aus der iOS-Toolchain (GNU ar erzeugt kein Inhaltsverzeichnis für ld64)
+          export AR="$TC/ar" RANLIB="$TC/ranlib"
+          git -C main submodule update --init deps/ffmpeg-kit-next/upstream
+          main/deps/ffmpeg-kit-next/build-ffmpeg.sh
+        env:
+          THEOS: ${{ github.workspace }}/theos
+          BUILD_DIR: ${{ github.workspace }}/ffmpeg-build
+
       - name: Build Package
         run: |
           cd ${{ github.workspace }}/main
-          sed -i '' "s/^TARGET.*$/TARGET := iphone:clang:${{ inputs.sdk_version }}:${{ inputs.target_version }}/" Makefile
+          # portabel für GNU (Linux) und BSD sed (macOS)
+          sed -i.bak "s/^TARGET.*$/TARGET := iphone:clang:${{ inputs.sdk_version }}:${{ inputs.target_version }}/" Makefile
+          rm -f Makefile.bak
           ./build.sh --${{ inputs.deploy_format }}
         env:
           THEOS: ${{ github.workspace }}/theos
           BUILD_DIR: ${{ github.workspace }}/ffmpeg-build
+          # Linux: WebLinks.h definiert eine Variable ohne extern (Tentative Definition).
+          # Upstream-clang verweigert das seit clang 11 (-fno-common) -> doppeltes Symbol.
+          ADDITIONAL_CFLAGS: ${{ runner.os == 'Linux' && '-fcommon' || '' }}
 
       - name: Rebrand IPA
         if: (inputs.deploy_format == 'sideloaded' || inputs.deploy_format == 'trollstore') && (inputs.twitter_branding || inputs.resource_pack_url != '')
@@ -245,8 +369,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: v${{ steps.tweak_info.outputs.version }}
-          name: v${{ steps.tweak_info.outputs.version }} - ${{ steps.tweak_info.outputs.name }}
+          # Run-Nummer im Tag, damit ein neuer Build keinen bestehenden Draft überschreibt
+          tag_name: v${{ steps.tweak_info.outputs.version }}-${{ github.run_number }}
+          name: v${{ steps.tweak_info.outputs.version }} - ${{ steps.tweak_info.outputs.name }} (#${{ github.run_number }})
           body: "Privater Draft. Nicht veröffentlichen, sonst ist die IPA öffentlich."
           files: main/packages/${{ steps.package_name.outputs.package }}
           draft: true

@@ -31,3 +31,17 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Isrc \
     -o "$TEST_DIR/TerminologyTests"
 
 "$TEST_DIR/TerminologyTests"
+
+xcrun --sdk macosx clang -Isrc -framework CoreGraphics \
+    tests/TimelineLayoutTests.c -o "$TEST_DIR/TimelineLayoutTests"
+"$TEST_DIR/TimelineLayoutTests"
+
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Isrc -framework Foundation \
+    tests/ConversationOrderTests.m src/Hooks/ReplySorting/ConversationOrder.m \
+    -o "$TEST_DIR/ConversationOrderTests"
+"$TEST_DIR/ConversationOrderTests"
+
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Isrc -framework Foundation \
+    tests/DeferredResumeTests.m src/Hooks/WebCreateTweet/DeferredResume.m \
+    -o "$TEST_DIR/DeferredResumeTests"
+"$TEST_DIR/DeferredResumeTests"

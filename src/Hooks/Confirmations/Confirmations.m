@@ -24,14 +24,7 @@ void PlayCustomSendSound(void) {
     }
 }
 
-// Set while a block confirmation alert is expected, so the alert can be
-// answered without being shown (Fast block/mute, below).
-
 void ShowConfirmation(void (^confirmed)(void)) {
-    ShowConfirmationWithCancel(confirmed, nil);
-}
-
-void ShowConfirmationWithCancel(void (^confirmed)(void), void (^cancelled)(void)) {
     [(Class)objc_getClass("FLEXAlert")
         makeAlert:^(FLEXAlert* make) {
             make.message([[BHTBundle sharedBundle]
@@ -45,12 +38,7 @@ void ShowConfirmationWithCancel(void (^confirmed)(void), void (^cancelled)(void)
 
             make.button([[BHTBundle sharedBundle]
                             localizedStringForKey:@"NO_ACTION_LABEL"])
-                .cancelStyle()
-                .handler(^(NSArray<NSString*>* strings) {
-                    if (cancelled) {
-                        cancelled();
-                    }
-                });
+                .cancelStyle();
         }
          showFrom:topMostController()];
 }

@@ -37,6 +37,15 @@ on:
         default: "https://files.catbox.moe/p63f20.zip"
         required: false
         type: string
+      runner:
+        description: "macOS-Runner (bei Wartezeiten auf arm64 die Intel-Variante wählen)"
+        default: macos-15
+        required: false
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
       commit_id:
         description: "(Optional) Commit ID to build at"
         default: ""
@@ -50,7 +59,7 @@ concurrency:
 jobs:
   build:
     name: Build Tweak
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     permissions:
       contents: write
 
